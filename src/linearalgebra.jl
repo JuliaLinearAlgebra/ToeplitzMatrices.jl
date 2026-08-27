@@ -130,9 +130,28 @@ function factorize(A::Toeplitz)
     return ToeplitzFactorization{T,typeof(A),S,typeof(dft)}(dft * tmp, similar(tmp), dft)
 end
 
+
+# The iterative solvers already report breakdown / non-convergence via `flag`;
+# that value used to be discarded and the failed iterate returned as the answer.
+# Honour it, and fall back to a dense direct solve so `\` still returns a result.
+function _iterative_or_direct(res, A, rhs, maxit)
+    x, err, iter, flag = res
+    (flag == 0 && all(isfinite, x)) && return x
+    reason = flag == -1 ? "broke down (rho == 0)" :
+             flag ==  1 ? "did not converge in $(iter) of $(maxit) iterations" :
+                          "produced a non-finite iterate"
+    @warn "ToeplitzMatrices: the iterative solver for $(nameof(typeof(A))) " *
+          "($(size(A, 1))x$(size(A, 2))) " * reason *
+          " (relative residual $(err)); falling back to a dense direct solve, " *
+          "which is O(n^3) and does not use the Toeplitz structure."
+    return lu(Matrix(A)) \ rhs
+end
+
 function ldiv!(A::Toeplitz, b::StridedVector)
     preconditioner = factorize(strang(A))
-    copyto!(b, IterativeLinearSolvers.cgs(A, zeros(eltype(b), length(b)), b, preconditioner, 1000, 100eps())[1])
+    rhs = copy(b)
+    res = IterativeLinearSolvers.cgs(A, zeros(eltype(b), length(b)), b, preconditioner, 1000, 100eps())
+    copyto!(b, _iterative_or_direct(res, A, rhs, 1000))
 end
 
 # SymmetricToeplitz
@@ -149,7 +168,11 @@ function factorize(A::SymmetricToeplitz{T}) where {T<:Number}
     return ToeplitzFactorization{T,typeof(A),S,typeof(dft)}(dft * tmp, similar(tmp), dft)
 end
 
-ldiv!(A::SymmetricToeplitz, b::StridedVector) = copyto!(b, IterativeLinearSolvers.cg(A, zeros(length(b)), b, strang(A), 1000, 100eps())[1])
+function ldiv!(A::SymmetricToeplitz, b::StridedVector)
+    rhs = copy(b)
+    res = IterativeLinearSolvers.cg(A, zeros(length(b)), b, strang(A), 1000, 100eps())
+    copyto!(b, _iterative_or_direct(res, A, rhs, 1000))
+end
 
 function cholesky!(L::AbstractMatrix, T::SymmetricToeplitz)
 
@@ -398,7 +421,9 @@ end
 # ldiv!(A::TriangularToeplitz,b::StridedVector) = inv(A)*b
 function ldiv!(A::TriangularToeplitz, b::StridedVector)
     preconditioner = factorize(chan(A))
-    copyto!(b, IterativeLinearSolvers.cgs(A, zeros(eltype(b), length(b)), b, preconditioner, 1000, 100eps())[1])
+    rhs = copy(b)
+    res = IterativeLinearSolvers.cgs(A, zeros(eltype(b), length(b)), b, preconditioner, 1000, 100eps())
+    copyto!(b, _iterative_or_direct(res, A, rhs, 1000))
 end
 
 function (*)(A::TriangularToeplitz, B::TriangularToeplitz)
