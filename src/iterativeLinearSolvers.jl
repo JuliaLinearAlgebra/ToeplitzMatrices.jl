@@ -92,7 +92,7 @@ function cg(A::AbstractMatrix{T},
 
     end
 
-    if error > tol flag = 1 end                 # no convergence
+    flag = error <= tol ? 0 : 1               # negated: a NaN residual must NOT read as converged
     return x, error, iter, flag
 end
 

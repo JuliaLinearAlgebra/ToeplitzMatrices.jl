@@ -801,3 +801,32 @@ end
     ldiv!(x, Pfac, b)
     @test x ≈ Pfac \ b
 end
+
+@testset "a failed iterative solve falls back instead of returning a wrong iterate" begin
+    # Well-conditioned Toeplitz systems on which the preconditioned iterative
+    # solver breaks down (flag == -1) or fails to converge (flag == 1).
+    # Before the fix the flag was discarded and a silently wrong -- or NaN --
+    # iterate was returned as the answer.
+    for (vc, vr, b) in (
+            ([3.0, -3.0],                  [3.0, 1.0],                   [3.0, 1.0]),
+            ([3.0, 3.0, -3.0],             [3.0, 0.0, 3.0],              [2.0, 2.0, 0.0]),
+            ([-3.0, 3.0, 2.0, -1.0, 1.0],  [-3.0, 3.0, -2.0, -3.0, 2.0], [0.0, 3.0, 1.0, 0.0, -3.0]),
+        )
+        A = Toeplitz(vc, vr)
+        @test cond(Matrix(A)) < 100                        # the fixture is NOT ill-conditioned
+        x = @test_logs (:warn,) match_mode = :any A \ copy(b)
+        @test Matrix(A) * x ≈ b                            # and the answer is now right
+    end
+
+    # https://github.com/JuliaLinearAlgebra/ToeplitzMatrices.jl/issues/131
+    for A in (UpperTriangularToeplitz(Float64[1, 2, 3, 4]), SymmetricToeplitz(Float64[1, 2, 3, 4]))
+        b = Float64[1, 2, 3, 4]
+        x = @test_logs (:warn,) match_mode = :any A \ copy(b)
+        @test Matrix(A) * x ≈ b
+    end
+
+    # a solve that does converge must be untouched, and must not warn
+    let A = Toeplitz([4.0, 1.0, 0.5], [4.0, 2.0, 0.25]), b = [1.0, 2.0, 3.0]
+        @test (@test_logs A \ copy(b)) ≈ Matrix(A) \ b
+    end
+end
